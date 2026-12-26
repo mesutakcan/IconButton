@@ -2,7 +2,28 @@
 
 A lightweight [AutoHotkey v2](https://www.autohotkey.com) class that adds **icon support** to standard GUI buttons — with automatic DPI scaling, grayscale on disable, and flexible icon positioning.
 
-![Screenshot](examples_screenshot.png)
+![Screenshot](docs/examples_screenshot.png)
+
+## 📁 Project structure
+
+```text
+Icon Button/
+├── src/
+│   ├── IconButton.ahk
+│   ├── Examples.ahk
+│   └── Simple IconButton/
+│       ├── SimpleIconButton.ahk
+│       ├── README.md
+│       └── Examples SimpleIconButton.ahk
+├── docs/
+│   └── examples_screenshot.png
+└── README.md
+```
+
+- `src/IconButton.ahk` is the full-featured implementation.
+- `src/Examples.ahk` demonstrates icon positions, DPI scaling, disabled/grayscale icons, resizing, and runtime text updates.
+- `src/Simple IconButton/` contains a smaller, left-icon-only implementation, its README, and its own runnable example.
+- `docs/` contains documentation images.
 
 ## ✨ Features
 
@@ -27,12 +48,12 @@ A lightweight [AutoHotkey v2](https://www.autohotkey.com) class that adds **icon
 
 ## 🚀 Quick Start
 
-1. Place `IconButton.ahk` in your project folder (or anywhere on your `#Include` path).
+1. Use `src/IconButton.ahk` as an include (or copy it to a location on your `#Include` path).
 2. Include it at the top of your script:
 
 ```ahk
 #Requires AutoHotkey v2.0
-#Include IconButton.ahk
+#Include src\IconButton.ahk
 ```
 
 3. Create a button with an icon:
@@ -211,7 +232,35 @@ btn.Text := "Changed!"     ; text updates, icon stays
 btn.Text := "Original"     ; revert
 ```
 
-> 💡 See **Examples.ahk** for a complete, runnable demo of all features.
+> 💡 Run [src/Examples.ahk](src/Examples.ahk) for a complete demo of all features.
+
+---
+
+## 🧩 SimpleIconButton variant
+
+For scripts that only need an icon on the left side of a button, use the lightweight implementation:
+
+```ahk
+#Requires AutoHotkey v2.0
+#Include src\Simple IconButton\SimpleIconButton.ahk
+
+myGui := Gui(, "Simple Icon Button")
+btn := SimpleIconButton(myGui, "w180 h40", "Settings",
+    "C:\Windows\System32\shell32.dll", 22, 32)
+myGui.Show()
+```
+
+![Screenshot](docs/examples_simpleiconbutton_screenshot.png)
+
+The constructor is:
+
+```ahk
+SimpleIconButton(gui, options, text, iconfile, iconindex, iconsize)
+```
+
+See the [Simple IconButton README](<src/Simple IconButton/README.md>) for parameter details and additional examples.
+
+Run [src/Simple IconButton/Examples SimpleIconButton.ahk](<src/Simple IconButton/Examples SimpleIconButton.ahk>) for the runnable variant demo.
 
 ---
 
@@ -251,11 +300,15 @@ All GDI resources (ImageLists, HICONs, DIBs) are properly tracked and freed:
 
 ## 📁 Files
 
-| File             | Description                                   |
-| ---------------- | --------------------------------------------- |
-| `IconButton.ahk` | The main class — include this in your scripts |
-| `Examples.ahk`   | Runnable demo showcasing every feature        |
-| `README.md`      | This documentation                            |
+| Path | Description |
+| --- | --- |
+| [src/IconButton.ahk](src/IconButton.ahk) | Full-featured `IconButton` class |
+| [src/Examples.ahk](src/Examples.ahk) | Runnable demo for the full-featured implementation |
+| [src/Simple IconButton/SimpleIconButton.ahk](<src/Simple IconButton/SimpleIconButton.ahk>) | Lightweight `SimpleIconButton` class with left-side icons only |
+| [src/Simple IconButton/README.md](<src/Simple IconButton/README.md>) | Usage and API guide for the simple variant |
+| [src/Simple IconButton/Examples SimpleIconButton.ahk](<src/Simple IconButton/Examples SimpleIconButton.ahk>) | Runnable demo for the simple implementation |
+| [docs/examples_screenshot.png](docs/examples_screenshot.png) | Screenshot used in this README |
+| [README.md](README.md) | Project documentation |
 
 ---
 
