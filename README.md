@@ -1,6 +1,6 @@
 # IconButton
 
-A lightweight [AutoHotkey v2](https://www.autohotkey.com) class that adds **icon support** to standard GUI buttons — with automatic DPI scaling, grayscale on disable, and flexible icon positioning.
+A lightweight [AutoHotkey v2](https://www.autohotkey.com) class that adds **icon support** to standard GUI buttons, with automatic DPI scaling, grayscale on disable, and flexible icon positioning.
 
 ![Screenshot](docs/examples_screenshot.png)
 
@@ -21,7 +21,7 @@ Icon Button/
 ```
 
 - `src/IconButton.ahk` is the full-featured implementation.
-- `src/Examples.ahk` demonstrates icon positions, DPI scaling, disabled/grayscale icons, resizing, and runtime text updates.
+- `src/Examples.ahk` demonstrates icon positions, disabled/grayscale icons, resizing, and runtime text updates.
 - `src/Simple IconButton/` contains a smaller, left-icon-only implementation, its README, and its own runnable example.
 - `docs/` contains documentation images.
 
@@ -30,12 +30,12 @@ Icon Button/
 | Feature                   | Description                                                                                                                                                 |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Icon positioning**      | Place icons to the `left`, `right`, `top`, or `bottom` of the button text. Icon-only buttons are automatically centered.                                    |
-| **Automatic DPI scaling** | Logical icon sizes are scaled to the current monitor's DPI. Moving a window to a different-DPI monitor rescales the icon automatically via `WM_DPICHANGED`. |
+| **Automatic DPI scaling** | Logical icon sizes are scaled to the window's DPI when the icon is applied. |
 | **Grayscale on disable**  | Setting `Enabled := false` renders the icon in grayscale using Rec. 601 luminance. Re-enabling restores the original icon instantly.                        |
-| **Runtime icon resizing** | Change the icon size at any time with the `IconSize` property — no need to call `SetIcon` again.                                                            |
+| **Runtime icon resizing** | Change the icon size at any time with the `IconSize` property. No need to call `SetIcon` again.                                                            |
 | **Clear & restore**       | `ClearIcon()` removes the icon and frees all GDI resources. You can re-attach an icon at any time with `SetIcon()`.                                         |
-| **Runtime text change**   | Change the button text with `btn.Text := "New Text"` — the icon layout adjusts automatically.                                                               |
-| **Drop-in replacement**   | IconButton wraps the native `Gui.Add("Button")` control. All standard button properties, methods, and events work transparently.                            |
+| **Runtime text change** | Change the button text with `btn.Text := "New Text"`. The layout also updates on `Move` and `SetFont`. |
+| **Drop-in replacement** | `IconButton` extends `Gui.Button`. All standard button properties, methods, and events are available. |
 
 ---
 
@@ -94,12 +94,14 @@ Attaches or replaces an icon on the button.
 btn.SetIcon(file, index, size, position)
 ```
 
+Returns `true` on success. If the icon cannot be loaded, it returns `false` and keeps the current icon. An invalid size or position throws a `ValueError`.
+
 | Parameter  | Type    | Default      | Description                                                                                                    |
 | ---------- | ------- | ------------ | -------------------------------------------------------------------------------------------------------------- |
-| `file`     | String  | *(required)* | Icon source file — `.dll`, `.exe`, or `.ico`                                                                   |
+| `file`     | String  | *(required)* | Icon source file: `.dll`, `.exe`, or `.ico`                                                                   |
 | `index`    | Integer | `1`          | 1-based icon index within the file                                                                             |
-| `size`     | Integer | `16`         | Logical icon size in pixels (DPI-independent)                                                                  |
-| `position` | String  | `"left"`     | Icon placement: `"left"`, `"right"`, `"top"`, or `"bottom"`. Ignored for icon-only buttons (icon is centered). |
+| `size`     | Integer | `IconSize`   | Logical icon size in pixels. `IconSize` is initially 16.                                                        |
+| `position` | String  | `"left"`     | `"left"`, `"right"`, `"top"`, `"bottom"`, or `"center"` (case-insensitive). Icon-only buttons are always centered; with text, `"center"` behaves like `"left"`. |
 
 ---
 
@@ -119,7 +121,7 @@ Get or set the logical icon size at runtime. Changing this property automaticall
 
 ```ahk
 currentSize := btn.IconSize     ; get
-btn.IconSize := 24              ; set — icon rescales immediately
+btn.IconSize := 24              ; set: icon rescales immediately
 ```
 
 ---
@@ -130,7 +132,7 @@ Get or set the button text at runtime. The icon layout adjusts automatically.
 
 ```ahk
 currentText := btn.Text         ; get
-btn.Text := "New Label"         ; set — layout updates
+btn.Text := "New Label"         ; set: layout updates
 ```
 
 ---
@@ -146,9 +148,9 @@ btn.Enabled := true             ; original icon is restored
 
 ---
 
-### Passthrough
+### Inherited members
 
-All other properties, methods, and events are forwarded directly to the underlying `Gui.Button` control:
+`IconButton` is a `Gui.Button`, so event callbacks receive the `IconButton` object itself. Change the button through its own members: external changes such as `ControlSetText` or `ControlSetEnabled` do not update the icon.
 
 ```ahk
 btn.OnEvent("Click", (*) => MsgBox("Clicked!"))
@@ -273,8 +275,8 @@ IconButton uses the Win32 [`BCM_SETIMAGELIST`](https://learn.microsoft.com/en-us
 ### DPI awareness
 
 - Icon sizes are specified in **logical pixels** (DPI-independent).
-- On creation, `GetDpiForWindow` resolves the current DPI, and the icon is loaded at the correctly scaled pixel size.
-- A `WM_DPICHANGED` listener rebuilds the ImageList whenever the window moves to a monitor with a different DPI.
+- When the icon is applied, `GetDpiForWindow` resolves the current DPI, and the icon is loaded at the correctly scaled pixel size.
+- The icon is not rescaled when the window is later moved to a monitor with a different DPI.
 
 ### Grayscale rendering
 
@@ -282,19 +284,17 @@ When the button is disabled, a grayscale copy of the icon is generated:
 
 1. The icon is drawn into a 32-bit top-down DIB section.
 2. Each pixel's RGB values are converted to luminance using the **Rec. 601** formula:
-   `Y = 0.299·R + 0.587·G + 0.114·B`
-3. The alpha channel is preserved, so transparency works correctly.
+   `Y = (77·R + 150·G + 29·B) >> 8`
+3. The alpha channel is preserved. Icons without one get their transparency from the icon mask.
 4. The result is placed in a separate ImageList and sent to the button.
 
 The grayscale ImageList is lazily initialized on first disable and cached until `SetIcon()` is called again.
 
 ### Resource management
 
-All GDI resources (ImageLists, HICONs, DIBs) are properly tracked and freed:
-- `ClearIcon()` frees all resources immediately.
-- `SetIcon()` destroys old resources before creating new ones.
-- `__Delete()` cleans up when the object is garbage-collected.
-- The `WM_DPICHANGED` handler is automatically unregistered on destruction.
+- `ClearIcon()` frees the icon resources immediately.
+- `SetIcon()` frees the old resources after the new icon is applied.
+- The `Gui` object owns the button, so no reference needs to be kept. Resources are freed when the control object is released.
 
 ---
 
