@@ -1,9 +1,10 @@
 /*
-Mesut Akcan
-25/02/2026
+IconButton Usage Examples
 
-github: https://github.com/akcansoft
-blog: https://akcansoft.blogspot.com
+Mesut Akcan
+26/12/2026
+
+github: https://github.com/mesutakcan
 blog: https://mesutakcan.blogspot.com
 youtube: https://www.youtube.com/mesutakcan
 */
@@ -81,5 +82,12 @@ btn10.SetIcon(dll, 4, 16, "left")
 
 myGui.Add("Button", "x+5 w80 h32", "Change").OnEvent("Click", (*) => (btn10.Text := "Changed!"))
 myGui.Add("Button", "x+5 w80 h32", "Reset").OnEvent("Click", (*) => (btn10.Text := btnTxt))
+
+; Row 9: Events receive the IconButton itself
+myGui.Add("Text", "xm", "Disable on click:")
+
+btnOnce := IconButton(myGui, "xm w150 h32", "Run Once")
+btnOnce.SetIcon(dll, 138)
+btnOnce.OnEvent("Click", (ctrl, *) => ctrl.Enabled := false)
 
 myGui.Show()

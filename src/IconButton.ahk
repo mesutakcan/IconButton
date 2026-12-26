@@ -1,9 +1,9 @@
 /*
 IconButton
-AHK v2 button class with icon support
+AHK v2 button class with icon support (extends Gui.Button)
 -------------------------------------------
-Version: 1.1
-13/10/2026
+Version: 1.2
+26/12/2026
 
 https://github.com/mesutakcan/IconButton
 
@@ -23,158 +23,151 @@ Usage:
 
 SetIcon parameters:
 --------------------
-  file : Icon source file (dll, exe, ico)
-  index : 1-based icon index (default: 1)
-  size : Icon size in px — logical, DPI-independent (default: 16)
-  position : "left" | "right" | "top" | "bottom" (default: "left")
-  Ignored when button has no text (icon is centered).
+  file     : Icon source file (dll, exe, ico)
+  index    : 1-based icon index (default: 1)
+  size     : Logical icon size in px (default: IconSize, initially 16)
+  position : "left" | "right" | "top" | "bottom" | "center" (default: "left")
+             Case-insensitive. Ignored when the button has no text (icon is
+             centered). With text, "center" behaves like "left".
+  Returns false and keeps the current icon if the file cannot be loaded.
 
 Features:
 ---------
-  • Grayscale on disabled — setting Enabled := false automatically renders the
-  existing icon in grayscale; re-enabling restores it.
-  • IconSize property — get/set the logical icon size at runtime without
-  calling SetIcon again (btn.IconSize := 24).
-  • ClearIcon() — completely removes the icon from the button.
-  • Auto DPI tracking — listens for WM_DPICHANGED and rescales the icon
-  when the window moves to a different-DPI monitor.
+  • Extends Gui.Button — events receive the IconButton object itself.
+  • Grayscale icon while disabled, including icons without an alpha channel.
+  • IconSize property to resize the icon at runtime.
+  • Layout is updated on Text, Move and SetFont.
+  • Icon size is scaled to the window's DPI when the icon is applied.
+
+Note:
+-----
+  Change the button through its own members. External changes such as
+  ControlSetText or ControlSetEnabled do not update the icon.
 */
 
 #Requires AutoHotkey v2.0
 
-class IconButton {
+class IconButton extends Gui.Button {
 	static _alignMap := Map("left", 0, "right", 1, "top", 2, "bottom", 3, "center", 4)
 
-	; Construction / destruction
+	; Declared for static analysis. __Init does not run for a re-based control,
+	; so the actual values are assigned in Call().
+	_text := ""
+	_hIL := 0
+	_hILGray := 0
+	_hIcon := 0
+	_file := ""
+	_index := 1
+	_size := 16
+	_scaledSize := 0
+	_position := "left"
+	_origTextAlign := 0
 
-	__New(gui, options := "", text := "") {
-		this.DefineProp("_btn", { Value: gui.Add("Button", options, text) })
-		this.DefineProp("_gui", { Value: gui })
-		this.DefineProp("_text", { Value: text })
-		this.DefineProp("_hIL", { Value: 0 }) ; normal ImageList handle
-		this.DefineProp("_hILGray", { Value: 0 }) ; grayscale ImageList handle (lazy)
-		this.DefineProp("_hIcon", { Value: 0 }) ; raw HICON kept for grayscale
-		this.DefineProp("_file", { Value: "" })
-		this.DefineProp("_index", { Value: 1 })
-		this.DefineProp("_size", { Value: 16 })
-		this.DefineProp("_scaledSize", { Value: 0 })  ; cached DPI-scaled icon size
-		this.DefineProp("_position", { Value: "left" })
+	static Call(guiObj, options := "", text := "") {
+		btn := guiObj.Add("Button", options, text)
+		btn.base := this.Prototype
 
-		; Save original text-alignment style bits so ClearIcon can restore them.
-		; BS_LEFT=0x0100, BS_RIGHT=0x0200, BS_CENTER=0x0300 — mask is 0x0300.
-		; GetWindowLong works on both 32-bit and 64-bit processes; GetWindowLongPtr
-		; is unavailable in 32-bit builds.
-		origStyle := DllCall("GetWindowLong", "Ptr", this._btn.Hwnd, "Int", -16, "Int")
-		this.DefineProp("_origTextAlign", { Value: origStyle & 0x0300 })
-
-		; Register DPI-change handler
-		this.DefineProp("_dpiCB", { Value: this._OnDpiChanged.Bind(this) })
-		OnMessage(0x02E0, this._dpiCB) ; WM_DPICHANGED
+		btn._text := text
+		btn._hIL := 0
+		btn._hILGray := 0 ; created on first disable
+		btn._hIcon := 0 ; source for the grayscale copy
+		btn._file := ""
+		btn._index := 1
+		btn._size := 16
+		btn._scaledSize := 0
+		btn._position := "left"
+		btn._origTextAlign := DllCall("GetWindowLong", "Ptr", btn.Hwnd, "Int", -16, "Int") & 0x0300
+		return btn
 	}
 
-	__Delete() {
-		OnMessage(0x02E0, this._dpiCB, 0) ; unregister
-		this._DestroyAll()
-	}
+	__Delete() => this._DestroyAll()
 
-	__Get(name, params) {
-		if name = "Text"
-			return this._text
-		return this._btn.%name%
-	}
-
-	__Call(name, params) => this._btn.%name%(params*)
-
-	__Set(name, params, value) {
-		if name = "Enabled" {
-			this._btn.Enabled := value
-			this._ApplyIL()
-			return
+	Text {
+		get => this._text
+		set {
+			this._text := value
+			this._Relayout()
 		}
-
-		if name = "Text" {
-			this.DefineProp("_text", { Value: value })
-			this._RefreshText()
-			this._ApplyIL()
-			return
-		}
-
-		this._btn.%name% := value
 	}
 
-	; IconSize property
+	Enabled {
+		get => super.Enabled
+		set {
+			super.Enabled := value
+			this._ApplyIL()
+		}
+	}
 
 	IconSize {
 		get => this._size
 		set {
-			this.DefineProp("_size", { Value: value })
+			if value <= 0
+				throw ValueError("IconSize must be greater than zero.", -1, value)
+			this._size := value
 			if this._file != ""
 				this.SetIcon(this._file, this._index, value, this._position)
 		}
 	}
 
-	; Public API
+	Move(x?, y?, w?, h?) {
+		super.Move(x?, y?, w?, h?)
+		this._Relayout()
+	}
 
-	/*
-	 Attaches (or replaces) an icon on the button.
-	
-	 @param {string} file - Icon source (dll / exe / ico)
-	 @param {number} index - 1-based icon index
-	 @param {number} size - Logical icon size in px (DPI scaling applied internally)
-	 @param {string} position - "left" | "right" | "top" | "bottom"
-	*/
-	SetIcon(file, index := 1, size := 16, position := "left") {
-		this._DestroyAll()
+	SetFont(options?, fontName?) {
+		super.SetFont(options?, fontName?)
+		this._Relayout()
+	}
 
-		; Persist all parameters — needed by IconSize, DPI rescale, grayscale regen
-		this.DefineProp("_file", { Value: file })
-		this.DefineProp("_index", { Value: index })
-		this.DefineProp("_size", { Value: size })
-		this.DefineProp("_position", { Value: position })
+	SetIcon(file, index := 1, size?, position := "left") {
+		size := size ?? this._size
+		position := StrLower(position)
+		if size <= 0
+			throw ValueError("Icon size must be greater than zero.", -1, size)
+		if !IconButton._alignMap.Has(position)
+			throw ValueError("Invalid icon position.", -1, position)
 
 		scaledSize := this._ScaleSize(size)
-		this.DefineProp("_scaledSize", { Value: scaledSize })
+		hIL := this._CreateImageList(scaledSize)
+		if !IL_Add(hIL, file, index) {
+			DllCall("ImageList_Destroy", "Ptr", hIL)
+			return false
+		}
 
-		; Build the normal ImageList
-		hIL := DllCall("ImageList_Create",
-			"Int", scaledSize, "Int", scaledSize, "UInt", 0x21, "Int", 1, "Int", 0, "Ptr")
-		IL_Add(hIL, file, index)
-		this.DefineProp("_hIL", { Value: hIL })
+		; The old resources are freed only after the new ImageList is applied
+		oldIL := this._hIL, oldGray := this._hILGray, oldIcon := this._hIcon
 
-		; Extract an HICON copy for on-demand grayscale conversion
-		hIcon := DllCall("ImageList_GetIcon", "Ptr", hIL, "Int", 0, "UInt", 0, "Ptr")
-		this.DefineProp("_hIcon", { Value: hIcon })
+		this._file := file
+		this._index := index
+		this._size := size
+		this._position := position
+		this._scaledSize := scaledSize
+		this._hIL := hIL
+		this._hILGray := 0
+		this._hIcon := DllCall("ImageList_GetIcon", "Ptr", hIL, "Int", 0, "UInt", 0, "Ptr")
+		this._Relayout()
 
-		; Re-render text now that icon position is known
-		this._RefreshText()
+		this._Free(oldIL, oldGray, oldIcon)
+		return true
+	}
 
-		; Apply the right ImageList depending on current Enabled state
+	ClearIcon() {
+		this._SetImageList(0)
+		this._SetTextAlign(this._origTextAlign)
+		this._DestroyAll()
+		this._file := ""
+		this._Relayout()
+	}
+
+	; --- Private helpers ---
+
+	_Relayout() {
+		super.Text := this._RenderText()
 		this._ApplyIL()
 	}
 
-	/*
-	 Removes the icon from the button and frees all related GDI resources.
-	 Passing a zeroed BUTTON_IMAGELIST (hImageList = 0) is more reliable than
-	 sending a raw null pointer as lParam.
-	*/
-	ClearIcon() {
-		Psz := A_PtrSize
-		BIL := Buffer(Psz + 20, 0) ; all fields zero — hImageList = 0 → detach
-		SendMessage(0x1602, 0, BIL.Ptr, this._btn.Hwnd)
-
-		; Restore original text alignment, then free GDI resources
-		this._SetTextAlign(this._origTextAlign)
-		this._DestroyAll()
-		this.DefineProp("_file", { Value: "" })
-		this._RefreshText()
-	}
-
-	; Private helpers
-
-	; Returns the DPI-scaled pixel count for a logical size value.
-	; Uses GetDpiForWindow (Win 10+) with a GetDeviceCaps fallback.
 	_ScaleSize(size) {
-		dpi := DllCall("GetDpiForWindow", "Ptr", this._btn.Hwnd, "UInt")
+		dpi := DllCall("GetDpiForWindow", "Ptr", this.Hwnd, "UInt") ; Windows 10+
 		if !dpi {
 			hDC := DllCall("GetDC", "Ptr", 0, "Ptr")
 			dpi := DllCall("GetDeviceCaps", "Ptr", hDC, "Int", 90, "Int") ; LOGPIXELSY
@@ -182,16 +175,14 @@ class IconButton {
 		}
 		return Round(size * dpi / 96)
 	}
-	; Returns text as it should be rendered on the native button.
-	; For horizontal icon modes, we insert a single space to force a visual gap.
+
+	; A space next to the icon creates a visual gap in horizontal layouts.
 	_RenderText() {
 		text := this._text
-		if text = ""
-			return ""
-		if !this._hIL
+		if text = "" || !this._hIL
 			return text
 		switch this._position {
-			case "left":
+			case "left", "center":
 				return " " text
 			case "right":
 				return text " "
@@ -200,214 +191,153 @@ class IconButton {
 		}
 	}
 
-	_RefreshText() {
-		this._btn.Text := this._RenderText()
-	}
-	; Applies the correct ImageList (normal or grayscale) based on current Enabled state.
 	_ApplyIL() {
 		if !this._hIL
 			return
-		if this._btn.Enabled
-			this._SendIL(this._hIL)
-		else
-			this._SendIL(this._EnsureGrayIL())
-	}
 
-	; Fills and sends a BUTTON_IMAGELIST structure for the given ImageList handle.
-	_SendIL(hIL) {
-		position := this._position
-		scaledSize := this._scaledSize
-
-		align := (this._text = "")
-			? 4
-			: (IconButton._alignMap.Has(position) ? IconButton._alignMap[position] : 0)
+		hIL := this._hIL
+		if !this.Enabled {
+			if !this._hILGray
+				this._hILGray := this._BuildGrayscaleIL(this._hIcon, this._scaledSize)
+			hIL := this._hILGray
+		}
 
 		mL := 0, mT := 0, mR := 0, mB := 0
+		align := 4 ; BUTTON_IMAGELIST_ALIGN_CENTER
+		textAlign := this._origTextAlign
 
 		if this._text != "" {
+			position := this._position = "center" ? "left" : this._position
+			align := IconButton._alignMap[position]
 			switch position {
 				case "left", "right":
-					{
-						client := this._GetClientSize()
-						tw := this._MeasureText()
-						totalW := scaledSize + tw
-						side := Max(0, Round((client.W - totalW) / 2))
-
-						if position = "left" {
-							mL := side
-							this._SetTextAlign(0x0100) ; BS_LEFT
-						} else {
-							mR := side
-							this._SetTextAlign(0x0200) ; BS_RIGHT
-						}
-					}
+					side := Max(0, Round((this._GetClientWidth() - this._scaledSize - this._MeasureText()) / 2))
+					if position = "left"
+						mL := side, textAlign := 0x0100 ; BS_LEFT
+					else
+						mR := side, textAlign := 0x0200 ; BS_RIGHT
 				case "top":
-					mT := 4, mB := 2
-					this._SetTextAlign(this._origTextAlign)
+					mT := this._ScaleSize(4), mB := this._ScaleSize(2)
 				case "bottom":
-					mB := 4, mT := 2
-					this._SetTextAlign(this._origTextAlign)
-				default:
-					this._SetTextAlign(this._origTextAlign)
+					mB := this._ScaleSize(4), mT := this._ScaleSize(2)
 			}
-		} else {
-			; Icon-only: restore original alignment
-			this._SetTextAlign(this._origTextAlign)
 		}
 
+		this._SetTextAlign(textAlign)
+		this._SetImageList(hIL, align, mL, mT, mR, mB)
+	}
+
+	_SetImageList(hIL, align := 0, mL := 0, mT := 0, mR := 0, mB := 0) {
 		Psz := A_PtrSize
-		BIL := Buffer(Psz + 20, 0)
+		BIL := Buffer(Psz = 8 ? 32 : 24, 0) ; BUTTON_IMAGELIST
 		NumPut("Ptr", hIL, BIL, 0)
-		NumPut("Int", mL, BIL, Psz)
-		NumPut("Int", mT, BIL, Psz + 4)
-		NumPut("Int", mR, BIL, Psz + 8)
-		NumPut("Int", mB, BIL, Psz + 12)
-		NumPut("UInt", align, BIL, Psz + 16)
-
-		SendMessage(0x1602, 0, BIL.Ptr, this._btn.Hwnd) ; BCM_SETIMAGELIST
+		NumPut("Int", mL, "Int", mT, "Int", mR, "Int", mB, "UInt", align, BIL, Psz)
+		SendMessage(0x1602, 0, BIL.Ptr, this.Hwnd) ; BCM_SETIMAGELIST
 	}
 
-	; Returns the button's client area dimensions as an object {W, H}.
-	_GetClientSize() {
+	_GetClientWidth() {
 		rc := Buffer(16, 0)
-		DllCall("GetClientRect", "Ptr", this._btn.Hwnd, "Ptr", rc.Ptr)
-		return { W: NumGet(rc, 8, "Int"), H: NumGet(rc, 12, "Int") }
+		DllCall("GetClientRect", "Ptr", this.Hwnd, "Ptr", rc)
+		return NumGet(rc, 8, "Int")
 	}
 
-	; Measures the pixel width of the given text using the button's current font.
-	_MeasureText(text := "") {
-		if text = ""
-			text := this._btn.Text
-		if text = ""
-			return 0
-		hDC := DllCall("GetDC", "Ptr", this._btn.Hwnd, "Ptr")
-		hFont := SendMessage(0x0031, 0, 0, this._btn.Hwnd) ; WM_GETFONT
+	_MeasureText() {
+		text := super.Text
+		hDC := DllCall("GetDC", "Ptr", this.Hwnd, "Ptr")
+		hFont := SendMessage(0x0031, 0, 0, this.Hwnd) ; WM_GETFONT
 		hOld := DllCall("SelectObject", "Ptr", hDC, "Ptr", hFont, "Ptr")
-		sz := Buffer(8, 0)
-		DllCall("GetTextExtentPoint32W",
-			"Ptr", hDC, "Str", text, "Int", StrLen(text), "Ptr", sz.Ptr)
+		rc := Buffer(16, 0)
+		; DT_CALCRECT: widest line, "&" prefixes excluded
+		DllCall("DrawTextW", "Ptr", hDC, "Str", text, "Int", -1, "Ptr", rc, "UInt", 0x400)
 		DllCall("SelectObject", "Ptr", hDC, "Ptr", hOld)
-		DllCall("ReleaseDC", "Ptr", this._btn.Hwnd, "Ptr", hDC)
-		return NumGet(sz, 0, "Int") ; text width in pixels
+		DllCall("ReleaseDC", "Ptr", this.Hwnd, "Ptr", hDC)
+		return NumGet(rc, 8, "Int")
 	}
-	; Sets the button's text-alignment style bits (BS_LEFT / BS_RIGHT / BS_CENTER).
-	; All other window-style bits are preserved.
+
+	; alignBits: BS_LEFT = 0x0100, BS_RIGHT = 0x0200, BS_CENTER = 0x0300
 	_SetTextAlign(alignBits) {
-		GWL_STYLE := -16
-		cur := DllCall("GetWindowLong", "Ptr", this._btn.Hwnd, "Int", GWL_STYLE, "Int")
-		DllCall("SetWindowLong", "Ptr", this._btn.Hwnd, "Int", GWL_STYLE,
-			"Int", (cur & ~0x0300) | alignBits, "Int")
-		DllCall("InvalidateRect", "Ptr", this._btn.Hwnd, "Ptr", 0, "Int", 1)
+		style := DllCall("GetWindowLong", "Ptr", this.Hwnd, "Int", -16, "Int")
+		if (style & 0x0300) = alignBits
+			return
+		DllCall("SetWindowLong", "Ptr", this.Hwnd, "Int", -16, "Int", (style & ~0x0300) | alignBits)
+		DllCall("InvalidateRect", "Ptr", this.Hwnd, "Ptr", 0, "Int", 1)
 	}
 
-	; Returns the grayscale ImageList, building it on first call (lazy init).
-	_EnsureGrayIL() {
-		if this._hILGray
-			return this._hILGray
-		hILGray := this._BuildGrayscaleIL(this._hIcon, this._scaledSize)
-		this.DefineProp("_hILGray", { Value: hILGray })
-		return hILGray
-	}
+	_CreateImageList(size) => DllCall("ImageList_Create",
+		"Int", size, "Int", size, "UInt", 0x21, "Int", 1, "Int", 0, "Ptr") ; ILC_COLOR32 | ILC_MASK
 
-	/*
-	 Creates an ImageList whose single slot is a grayscale copy of hIcon.
-	 Algorithm:
-	 1. Draw hIcon into a 32-bit top-down DIB.
-	 2. Walk every BGRA pixel and replace R/G/B with the Rec. 601 luminance.
-	 Alpha is left unchanged so transparency is fully preserved.
-	 3. Wrap the modified bitmap in a fresh ImageList.
-	
-	 @param {Ptr} hIcon - Source HICON (must remain valid during the call)
-	 @param {number} size - Pixel size (already DPI-scaled)
-	 @returns {Ptr} Handle to the new grayscale ImageList
-	*/
+	; Returns an ImageList holding a grayscale copy of hIcon, or 0 on failure.
 	_BuildGrayscaleIL(hIcon, size) {
-		; Create a 32-bit top-down DIB inside a memory DC
+		bi := Buffer(40, 0) ; BITMAPINFOHEADER, negative height = top-down
+		NumPut("UInt", 40, "Int", size, "Int", -size, "UShort", 1, "UShort", 32, bi)
+
 		hDC := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
-
-		bi := Buffer(40, 0)
-		NumPut("Int", 40, bi, 0) ; biSize
-		NumPut("Int", size, bi, 4) ; biWidth
-		NumPut("Int", -size, bi, 8) ; biHeight — negative = top-down scan order
-		NumPut("Short", 1, bi, 12) ; biPlanes
-		NumPut("Short", 32, bi, 14) ; biBitCount (BGRA)
-
-		pBits := 0
-		hBmp := DllCall("CreateDIBSection",
-			"Ptr", hDC,
-			"Ptr", bi.Ptr,
-			"UInt", 0, ; DIB_RGB_COLORS
-			"Ptr*", &pBits,
-			"Ptr", 0,
-			"UInt", 0,
-			"Ptr")
+		hBmp := DllCall("CreateDIBSection", "Ptr", hDC, "Ptr", bi, "UInt", 0,
+			"Ptr*", &pBits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+		if !hBmp {
+			DllCall("DeleteDC", "Ptr", hDC)
+			return 0
+		}
 		hOld := DllCall("SelectObject", "Ptr", hDC, "Ptr", hBmp, "Ptr")
 
-		; Render the icon into the DIB
-		DllCall("DrawIconEx",
-			"Ptr", hDC,
-			"Int", 0, "Int", 0,
-			"Ptr", hIcon,
-			"Int", size, "Int", size,
-			"UInt", 0,
-			"Ptr", 0,
-			"UInt", 0x0003) ; DI_NORMAL
+		this._DrawIcon(hDC, hIcon, size, 0x0003) ; DI_NORMAL
 
-		; Copy pixel data, apply grayscale, write back
+		; Work on a copy: the mask pass below overwrites the DIB
 		byteCount := size * size * 4
 		pixels := Buffer(byteCount)
-		DllCall("RtlMoveMemory", "Ptr", pixels.Ptr, "Ptr", pBits, "UPtr", byteCount)
+		DllCall("RtlMoveMemory", "Ptr", pixels, "Ptr", pBits, "UPtr", byteCount)
 
-		off := 0
+		hasAlpha := false
 		loop size * size {
-			; DIB memory layout per pixel: [B][G][R][A]
-			b := NumGet(pixels, off, "UChar")
-			g := NumGet(pixels, off + 1, "UChar")
-			r := NumGet(pixels, off + 2, "UChar")
-			; Rec. 601 luma: Y = 0.299·R + 0.587·G + 0.114·B
-			gray := Round(0.299 * r + 0.587 * g + 0.114 * b)
-			NumPut("UChar", gray, pixels, off)
-			NumPut("UChar", gray, pixels, off + 1)
-			NumPut("UChar", gray, pixels, off + 2)
-			; Alpha byte (off + 3) intentionally untouched — transparency preserved
-			off += 4
+			off := (A_Index - 1) * 4 ; BGRA
+			gray := (NumGet(pixels, off + 2, "UChar") * 77
+				+ NumGet(pixels, off + 1, "UChar") * 150
+				+ NumGet(pixels, off, "UChar") * 29) >> 8
+			NumPut("UChar", gray, "UChar", gray, "UChar", gray, pixels, off)
+			if NumGet(pixels, off + 3, "UChar")
+				hasAlpha := true
 		}
 
-		DllCall("RtlMoveMemory", "Ptr", pBits, "Ptr", pixels.Ptr, "UPtr", byteCount)
+		; Icons without an alpha channel store transparency in the mask (white = transparent)
+		if !hasAlpha {
+			this._DrawIcon(hDC, hIcon, size, 0x0001) ; DI_MASK
+			loop size * size {
+				off := (A_Index - 1) * 4
+				if NumGet(pBits, off, "UChar")
+					NumPut("UInt", 0, pixels, off)
+				else
+					NumPut("UChar", 255, pixels, off + 3)
+			}
+		}
+
+		DllCall("RtlMoveMemory", "Ptr", pBits, "Ptr", pixels, "UPtr", byteCount)
 		DllCall("SelectObject", "Ptr", hDC, "Ptr", hOld)
 		DllCall("DeleteDC", "Ptr", hDC)
 
-		; Wrap the grayscale bitmap in a new ImageList
-		hIL := DllCall("ImageList_Create",
-			"Int", size, "Int", size, "UInt", 0x21, "Int", 1, "Int", 0, "Ptr")
+		hIL := this._CreateImageList(size)
 		DllCall("ImageList_Add", "Ptr", hIL, "Ptr", hBmp, "Ptr", 0, "Int")
 		DllCall("DeleteObject", "Ptr", hBmp)
 		return hIL
 	}
 
-	; WM_DPICHANGED handler — fired when the window moves to a different-DPI monitor.
-	; Rebuilds both ImageLists at the new DPI so the icon stays pixel-perfect.
-	_OnDpiChanged(wParam, lParam, msg, hwnd) {
-		if hwnd != this._gui.Hwnd || this._file = ""
-			return
-		; Re-enter SetIcon with the same logical parameters;
-		; _ScaleSize() will read the updated per-window DPI automatically.
-		this.SetIcon(this._file, this._index, this._size, this._position)
+	; GdiFlush is required before the DIB bits are accessed directly.
+	_DrawIcon(hDC, hIcon, size, flags) {
+		DllCall("DrawIconEx", "Ptr", hDC, "Int", 0, "Int", 0, "Ptr", hIcon,
+			"Int", size, "Int", size, "UInt", 0, "Ptr", 0, "UInt", flags)
+		DllCall("gdi32\GdiFlush")
 	}
 
-	; Frees all three GDI handles without clearing stored parameters.
+	_Free(hIL, hILGray, hIcon) {
+		if hIL
+			DllCall("ImageList_Destroy", "Ptr", hIL)
+		if hILGray
+			DllCall("ImageList_Destroy", "Ptr", hILGray)
+		if hIcon
+			DllCall("DestroyIcon", "Ptr", hIcon)
+	}
+
 	_DestroyAll() {
-		if this._hIL {
-			DllCall("ImageList_Destroy", "Ptr", this._hIL)
-			this.DefineProp("_hIL", { Value: 0 })
-		}
-		if this._hILGray {
-			DllCall("ImageList_Destroy", "Ptr", this._hILGray)
-			this.DefineProp("_hILGray", { Value: 0 })
-		}
-		if this._hIcon {
-			DllCall("DestroyIcon", "Ptr", this._hIcon)
-			this.DefineProp("_hIcon", { Value: 0 })
-		}
+		this._Free(this._hIL, this._hILGray, this._hIcon)
+		this._hIL := 0, this._hILGray := 0, this._hIcon := 0
 	}
 }
