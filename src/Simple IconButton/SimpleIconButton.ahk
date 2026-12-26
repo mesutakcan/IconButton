@@ -2,7 +2,7 @@
 SimpleIconButton
 AHK v2 simple button class with icon support (extends Gui.Button)
 -------------------------------------------
-Version: 1.1
+Version: 1.2
 26/12/2026
 
 https://github.com/mesutakcan/IconButton
@@ -51,7 +51,7 @@ class SimpleIconButton extends Gui.Button {
 		displayText := (text != "" && iconfile != "") ? " " text : text
 
 		btn := guiObj.Add("Button", options, displayText)
-		btn.base := SimpleIconButton.Prototype
+		btn.base := this.Prototype
 
 		btn.DefineProp("_iconfile", { Value: iconfile })
 		btn.DefineProp("_iconindex", { Value: iconindex })
@@ -112,7 +112,7 @@ class SimpleIconButton extends Gui.Button {
 		}
 
 		Psz := A_PtrSize
-		BIL := Buffer(Psz + 20, 0)
+		BIL := Buffer(Psz = 8 ? 32 : 24, 0)
 		NumPut("Ptr", hIL, BIL, 0)
 		NumPut("Int", mL, BIL, Psz)
 		NumPut("Int", mT, BIL, Psz + 4)
@@ -138,12 +138,12 @@ class SimpleIconButton extends Gui.Button {
 		hDC := DllCall("GetDC", "Ptr", this.Hwnd, "Ptr")
 		hFont := SendMessage(0x0031, 0, 0, this.Hwnd) ; WM_GETFONT
 		hOld := DllCall("SelectObject", "Ptr", hDC, "Ptr", hFont, "Ptr")
-		sz := Buffer(8, 0)
-		DllCall("GetTextExtentPoint32W",
-			"Ptr", hDC, "Str", text, "Int", StrLen(text), "Ptr", sz.Ptr)
+		rc := Buffer(16, 0)
+		; DT_CALCRECT: widest line, "&" prefixes excluded
+		DllCall("DrawTextW", "Ptr", hDC, "Str", text, "Int", -1, "Ptr", rc, "UInt", 0x400)
 		DllCall("SelectObject", "Ptr", hDC, "Ptr", hOld)
 		DllCall("ReleaseDC", "Ptr", this.Hwnd, "Ptr", hDC)
-		return NumGet(sz, 0, "Int")
+		return NumGet(rc, 8, "Int")
 	}
 
 	; Sets the button's text-alignment style bits (BS_LEFT / BS_RIGHT / BS_CENTER).

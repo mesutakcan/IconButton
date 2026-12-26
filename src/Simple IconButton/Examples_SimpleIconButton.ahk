@@ -1,3 +1,14 @@
+/*
+SimpleIconButton Usage Examples
+
+Mesut Akcan
+26/12/2026
+
+github: https://github.com/mesutakcan
+blog: https://mesutakcan.blogspot.com
+youtube: https://www.youtube.com/mesutakcan
+*/
+
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #Include SimpleIconButton.ahk

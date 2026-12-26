@@ -4,7 +4,6 @@ A lightweight AutoHotkey v2 button class that adds an optional icon to a standar
 
 Use this variant when you do not need the additional features of the full [`IconButton`](../IconButton.ahk) class, such as configurable icon positions, runtime icon resizing, or grayscale rendering when disabled.
 
-
 ![Screenshot](../../docs/examples_simpleiconbutton_screenshot.png)
 
 ## Requirements
@@ -50,7 +49,7 @@ SimpleIconButton(gui, options := "", text := "", iconfile := "", iconindex := 1,
 | `gui` | Parent `Gui` object. |
 | `options` | Standard button options, such as `"w180 h40"`. Defaults to an empty string. |
 | `text` | Button label. Defaults to an empty string. |
-| `iconfile` | Optional path to an icon source file, such as a `.dll`, `.exe`, or `.ico`. If omitted, no icon is shown. |
+| `iconfile` | Optional path to an icon source file, such as a `.dll`, `.exe`, or `.ico`. If omitted, no icon is shown. If the icon cannot be loaded, no error is raised and no icon appears. |
 | `iconindex` | 1-based icon index in the source file. Defaults to `1`. |
 | `iconsize` | Logical icon size in pixels; it is scaled to the window's DPI when the button is created. Defaults to `16`. |
 
